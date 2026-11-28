@@ -62,3 +62,22 @@ jobs:
 
       - name: Run isolated HTTP functional suite
         run: python3 scripts/test-http.py
+
+  grpc-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout the reviewed Auth runtime dependency
+        uses: actions/checkout@v4
+        with:
+          repository: MiguelChan/AuthorizationService
+          ref: 1793fa7d2371d284461df2c4312d92af549fcc61
+          path: .e2e/authorization
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Validate both packaged services over real mTLS and gRPC
+        run: python3 scripts/test-grpc.py --authorization-root .e2e/authorization

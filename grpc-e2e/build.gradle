@@ -1,0 +1,9 @@
+plugins { id 'application' }
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+repositories { mavenCentral() }
+dependencies {
+    implementation project(':accounts-grpc-contract')
+    implementation platform('io.grpc:grpc-bom:1.86.0')
+    implementation 'io.grpc:grpc-netty-shaded'
+}
+application { mainClass = 'com.finance.e2e.GrpcProbe' }
