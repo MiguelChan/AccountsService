@@ -1,0 +1,11 @@
+syntax = "proto3";
+package finance.accounts.v1;
+option java_package = "com.finance.accounts.v1";
+option java_multiple_files = true;
+import "finance/identity/v1/identity.proto";
+// First protected vertical slice. No ledger membership or user login is implied.
+service AccountsAccessService {
+  rpc GetCaller(GetCallerRequest) returns (GetCallerResponse);
+}
+message GetCallerRequest {}
+message GetCallerResponse { finance.identity.v1.Principal principal = 1; }

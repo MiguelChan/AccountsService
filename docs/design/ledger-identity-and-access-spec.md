@@ -434,3 +434,10 @@ Verified source snapshots, not live deployment assertions:
 ## 20. Changelog and verification boundary
 
 2026-11-28: Initial detailed proposal based on code review and the approved private-ledger direction. Baseline refreshed to AuthorizationService `e2e62d4`, which includes a subsequent frontend-CI fix. No proposed endpoint, data migration or integration test in this RFC is implemented by this documentation change. Static Markdown/example/link checks are the only validation performed for the document itself.
+
+
+## 21. Internal gRPC transport decision (2026-11-28)
+
+The internal service-to-service validation transport is gRPC with versioned Protobuf. The user-facing OAuth authorization, code exchange, introspection and revocation HTTP contracts remain standards-facing APIs. Sections 6 and 8 describe their logical identity/security rules; Accounts' internal validation calls use IdentityService rather than HTTP introspection. The same validation component backs both adapters, and issuer/audience/expiry/kind/revocation semantics must match. There is no runtime fallback from failed gRPC authentication to HTTP.
+
+The [first gRPC slice](grpc-first-slice.md) implements only existing APPLICATION principals through IdentityService.IntrospectAccessToken and AccountsAccessService.GetCaller, with mTLS peer binding, recipient credentials, deadlines and exact RPC permission enforcement. The canonical identity schema is in AuthorizationService and its vendored mirror is checked by the two-service E2E. USER is reserved and rejected by the first receiver until the delegated-user flow and ledger membership gates in this RFC are implemented. No first-slice call grants ledger data access.
