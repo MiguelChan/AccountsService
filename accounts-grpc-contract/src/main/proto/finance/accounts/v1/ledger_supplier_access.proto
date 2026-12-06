@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package finance.accounts.v1;
+
+option java_multiple_files = true;
+option java_package = "com.finance.accounts.v1";
+
+service LedgerSupplierAccessService {
+  // Only the mTLS-authenticated SuppliersService may call this RPC. A missing
+  // ledger and a ledger that disallows supplier creation both return false.
+  rpc CheckLedgerSupplierCreation(CheckLedgerSupplierCreationRequest)
+      returns (CheckLedgerSupplierCreationResponse);
+
+  // Requires an authenticated human principal with current authority over the
+  // ledger. AccountsService obtains the actor from authentication context and
+  // confirms success only after AuthorizationService commits the policy.
+  rpc SetLedgerApplicationPolicy(SetLedgerApplicationPolicyRequest)
+      returns (SetLedgerApplicationPolicyResponse);
+}
+
+message CheckLedgerSupplierCreationRequest {
+  // Opaque and immutable. Use the AccountsService ID without normalization.
+  string ledger_id = 1;
+}
+
+message CheckLedgerSupplierCreationResponse {
+  bool allowed = 1;
+}
+
+message LedgerApplicationRef {
+  // The application's verified issuer and stable registered subject.
+  string issuer = 1;
+  string subject = 2;
+}
+
+enum LedgerApplicationPolicyEffect {
+  LEDGER_APPLICATION_POLICY_EFFECT_UNSPECIFIED = 0;
+  LEDGER_APPLICATION_POLICY_EFFECT_ALLOW = 1;
+  LEDGER_APPLICATION_POLICY_EFFECT_DENY = 2;
+}
+
+message SetLedgerApplicationPolicyRequest {
+  string ledger_id = 1;
+  LedgerApplicationRef application = 2;
+  string operation_id = 3;
+  LedgerApplicationPolicyEffect effect = 4;
+  // Explicit false disables the selected effect. Omission is invalid.
+  optional bool enabled = 5;
+  // Scoped to the verified actor. A same-input retry replays the prior result
+  // after checking current authority. Reuse with different input conflicts.
+  string request_id = 6;
+}
+
+message SetLedgerApplicationPolicyResponse {}
