@@ -486,3 +486,7 @@ obj/
 .env
 .env.*
 !.env.example
+
+# Owned cross-repository E2E checkouts and Python bytecode.
+.e2e/
+__pycache__/
