@@ -98,3 +98,11 @@ Each step can be split into small stacked draft PRs with SQL and real HTTP regre
 - Currency precision/range, effective-date timezone and opening-balance workflow.
 
 Bank connectivity, foreign exchange, tax reporting, payment execution and an agent-facing tool are later capabilities. They are not prerequisites for the first private-book delivery.
+
+
+## Identity and access specification
+
+The [detailed identity and ledger access RFC](ledger-identity-and-access-spec.md)
+proposes the user Authorization Code/PKCE flow, the existing application-token
+integration, ledger authorization, API contracts, failure handling and acceptance
+tests. Its proposed behavior is not implemented by this design document.
