@@ -1,19 +1,27 @@
 package com.mgl.accountsservice.grpc;
 
+import com.finance.authorization.v1.ApplicationPolicyServiceGrpc;
 import com.finance.identity.v1.IdentityServiceGrpc;
 import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
+import io.grpc.ServerInterceptors;
+import io.grpc.ServerServiceDefinition;
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 import io.grpc.stub.MetadataUtils;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Owns the mTLS auth channel and opt-in Accounts gRPC server. */
 @Configuration
@@ -30,7 +38,8 @@ public class GrpcAccountsConfiguration {
 
     /** Requires explicit credentials/TLS configuration when gRPC is enabled. */
     @Bean(initMethod = "start", destroyMethod = "close")
-    public GrpcEndpoint accountsGrpcEndpoint(AuthChannel channel,
+    public GrpcEndpoint accountsGrpcEndpoint(AuthChannel channel, JdbcTemplate jdbc, PlatformTransactionManager transactionManager,
+        @Value("${app.grpc.ledger-pilot.suppliers-client:}") String suppliersClient,
         @Value("${app.grpc.host:127.0.0.1}") String host, @Value("${app.grpc.port:9091}") int port,
         @Value("${app.grpc.cert}") String cert, @Value("${app.grpc.key}") String key, @Value("${app.grpc.ca}") String ca,
         @Value("${app.grpc.trust-domain}") String domain, @Value("${app.grpc.issuer}") String issuer,
@@ -45,8 +54,19 @@ public class GrpcAccountsConfiguration {
             + Base64.getEncoder().encodeToString((client + ":" + secret).getBytes(StandardCharsets.UTF_8)));
         IdentityServiceGrpc.IdentityServiceBlockingStub stub = IdentityServiceGrpc.newBlockingStub(channel.channel)
             .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata));
-        return new GrpcEndpoint(host, port, cert, key, ca, new GrpcAccountsService(),
-            new CallerAuthentication(stub, issuer, client, domain, endpoint));
+        List<ServerServiceDefinition> services = new ArrayList<>();
+        services.add(ServerInterceptors.intercept(new GrpcAccountsService(),
+            new CallerAuthentication(stub, issuer, client, domain, endpoint)));
+        if (!suppliersClient.isBlank()) {
+            if (!suppliersClient.matches("[A-Za-z0-9_-]{1,64}") || suppliersClient.equals(client)) {
+                throw new IllegalArgumentException("A distinct SuppliersService client is required");
+            }
+            var policyStub = ApplicationPolicyServiceGrpc.newBlockingStub(channel.channel)
+                .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata));
+            var ledgerAccess = new GrpcLedgerSupplierAccess(jdbc, new TransactionTemplate(transactionManager), policyStub, issuer);
+            services.add(ServerInterceptors.intercept(ledgerAccess, GrpcLedgerSupplierAccess.authenticate(domain, suppliersClient)));
+        }
+        return new GrpcEndpoint(host, port, cert, key, ca, services);
     }
 
     /** Stops transport threads explicitly; shutdown is bounded and checked. */

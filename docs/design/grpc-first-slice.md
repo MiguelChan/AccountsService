@@ -41,3 +41,19 @@ The harness and CI job are delivered in the E2E child layer; the runtime-only pa
 The matrix covers valid two-hop caller identity and HTTP parity, missing/duplicate Bearer, invalid/expired/revoked/wrong-audience tokens, wrong peer/SAN/no client cert, wrong recipient secret, exact permission denial, live grant revocation/regrant behavior, recipient credential rotation and Auth outage. All token/secret fixtures stay private, diagnostics are sanitized, and owned JVMs/container/certs are removed on failure and success. Existing Accounts HTTP/PostgreSQL regressions remain a separate required check.
 
 The CI job pins the Auth runtime commit rather than following a moving branch. This cross-repository dependency must be refreshed explicitly after its upstream squash merge. No automatic merge is performed.
+
+## Supplier pilot ledger authorization
+
+Set `app.grpc.ledger-pilot.suppliers-client` to the provisioned SuppliersService
+OAuth client ID to enable the ledger supplier gRPC service. Apply migration V5
+and provision the ledger and its owners. Only the configured SuppliersService
+peer can check ledger eligibility.
+
+For the pilot, the operator CA issues owner certificates with one URI SAN
+`spiffe://<trust-domain>/ledger-owner/<verified-user-subject>`. Provision the
+subject from the configured AuthorizationService issuer and only give this
+certificate to the verified user. Application certificates use the separate
+`client` URI path. The admin RPC derives the actor from the mTLS identity, checks
+the current owner record under a database lock, then forwards the change with
+the AccountsService operational credential. The administrative OAuth user flow
+described by the identity RFC has its own delivery.
