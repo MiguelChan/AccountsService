@@ -72,7 +72,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MiguelChan/AuthorizationService
-          ref: 1793fa7d2371d284461df2c4312d92af549fcc61
+          ref: 1422af03be17bce2813d3aa114e9c8cca2b4cc6b
           path: .e2e/authorization
           persist-credentials: false
       - uses: actions/setup-java@v4
