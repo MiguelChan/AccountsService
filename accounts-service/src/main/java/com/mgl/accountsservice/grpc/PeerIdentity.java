@@ -15,6 +15,15 @@ public final class PeerIdentity {
 
     /** Requires exactly one client URI under the configured trust domain. */
     public static String clientId(ServerCall<?, ?> call, String trustDomain) {
+        return subject(call, trustDomain, "client", "[A-Za-z0-9_-]{1,64}");
+    }
+
+    /** Reads the provisioned operator identity used by the mTLS pilot. */
+    static String ownerSubject(ServerCall<?, ?> call, String trustDomain) {
+        return subject(call, trustDomain, "ledger-owner", "[A-Za-z0-9_-]{1,255}");
+    }
+
+    private static String subject(ServerCall<?, ?> call, String trustDomain, String namespace, String pattern) {
         try {
             SSLSession session = call.getAttributes().get(Grpc.TRANSPORT_ATTR_SSL_SESSION);
             if (session == null) {
@@ -22,13 +31,13 @@ public final class PeerIdentity {
             }
             X509Certificate certificate = (X509Certificate) session.getPeerCertificates()[0];
             Collection<List<?>> names = certificate.getSubjectAlternativeNames();
-            String prefix = "spiffe://" + trustDomain + "/client/";
+            String prefix = "spiffe://" + trustDomain + "/" + namespace + "/";
             String identity = null;
             if (names != null) {
                 for (List<?> name : names) {
                     if (Integer.valueOf(6).equals(name.get(0)) && name.get(1).toString().startsWith(prefix)) {
                         String value = name.get(1).toString().substring(prefix.length());
-                        if (identity != null || !value.matches("[A-Za-z0-9_-]{1,64}")) {
+                        if (identity != null || !value.matches(pattern)) {
                             throw Status.UNAUTHENTICATED.asRuntimeException();
                         }
                         identity = value;
