@@ -11,7 +11,7 @@
 
 A person must be able to sign in, create a private ledger, and share that ledger without exposing it to other users or unrelated applications. A registered application may act on its own behalf only when it has both a service-level permission and an explicit grant for the particular ledger.
 
-AuthorizationService owns authentication, stable subject identifiers, OAuth clients and token lifecycle. AccountsService owns ledgers, membership, ledger-specific application grants and financial authorization. Neither service's application administrator status implies ownership of a ledger.
+AuthorizationService owns authentication, stable subject identifiers, OAuth clients, token lifecycle, the operation catalog and ledger-scoped application policy. AccountsService owns ledgers, membership and financial authorization. AccountsService verifies who may administer policy for a ledger and submits authorized changes with the verified actor over gRPC. Neither service's application administrator status implies ownership of a ledger.
 
 This RFC proposes the following implementation baseline. These are design decisions proposed for review, not claims about existing behavior:
 
@@ -30,7 +30,7 @@ This RFC proposes the following implementation baseline. These are design decisi
 | Accounts API | Anonymous account/subaccount CRUD; caller-supplied user strings | No existing field is a trustworthy ledger owner. |
 | Human login | Spring form login and HTTP Basic; authenticated `/api/profile` returns a profile | A browser session inside AuthorizationService is not automatically an AccountsService identity. |
 | Application OAuth | `/oauth/token` accepts only `client_credentials` | The existing token flow does not delegate a human user's permissions. |
-| Application token validation | Recipient-authenticated `/oauth/introspect`, live grant/version checks and revocation | Reusable for machine callers, with a separate local ledger grant. |
+| Application token validation | Recipient-authenticated `/oauth/introspect`, live grant/version checks and revocation | Reusable for machine callers, with a separate ledger policy evaluated in AuthorizationService. |
 | Subject meaning | Existing introspection `sub` is the source application's ID | It must never be interpreted as the application's owner profile ID. |
 | Registration metadata | Existing application `redirectUrl` is constrained to an origin | It is not an OAuth callback allowlist. Exact callback URI registration needs new storage. |
 | User delegation | No authorization-code, PKCE or consumer-user access-token implementation | AuthorizationService changes are required before browser ledger access can ship. |
@@ -99,7 +99,7 @@ The security layer produces one of two authenticated principal types. A Java imp
 
 Emails/usernames are display/contact information and may change. They are never authorization keys. Store the exact configured issuer without silently normalizing paths or case. Subject mappings must remain stable if internal profile storage changes; identifier reuse is prohibited.
 
-Effective user access is: **active user token AND required scope AND active membership with the required role**. Effective application access is: **active machine token AND exact endpoint/action/method permission AND explicit local application grant for that ledger/action**. Neither user consent nor client ownership creates a membership.
+Effective user access is: **active user token AND required scope AND active membership with the required role**. Effective application access is: **active machine token AND exact endpoint/action/method permission AND an explicit ALLOW for that ledger and operation with no active DENY**. Neither user consent nor client ownership creates a membership.
 
 ### 5.2 Proposed role matrix
 
@@ -235,14 +235,14 @@ For every `/api/v2/**` request:
 2. Send user tokens to the fixed user-introspection URL, or machine tokens to the existing fixed machine-introspection URL. Never discover URLs from an untrusted token.
 3. Verify recipient, issuer, expiry and expected protocol fields; normalize into a typed principal.
 4. Require the action's scope. For a machine principal also require the registered endpoint ID, actual HTTP method and action; never trust a permission path as an instruction to call another URL.
-5. Query the requested ledger and current local membership/application grant. Scope all nested account/import/transaction IDs to the same ledger in SQL.
+5. For an application, ask AuthorizationService to evaluate the exact operation and ledger over gRPC. Query the requested ledger and, for a user, check current local membership. Scope all nested account/import/transaction IDs to the same ledger in SQL.
 6. Execute only after authorization succeeds. Attribute the action to the verified principal and client, not the request body's claimed user.
 
-A token's validity establishes the authenticated actor; it does not grant every ledger. Lists use permission-filtered queries and never return a global list followed by application-side filtering.
+A token's validity establishes the authenticated actor. User lists filter by membership in AccountsService. Application lists require a separate authorized enumeration contract with AuthorizationService and stay outside the pilot.
 
-Application tokens cannot create user memberships or books. App grants are opt-in, ledger-local and action-specific; submitting imports does not imply committing them. A valid token without a local grant receives the same hidden-resource behavior as an unrelated user.
+Application tokens cannot create user memberships or books. Application policy is opt-in and scoped to one ledger and operation. Submitting imports does not imply committing them. A valid token without an effective ALLOW receives the same hidden-resource behavior as an unrelated user on the Accounts HTTP API.
 
-Remote validation and local permissions are checked for each request. Revocation affects subsequent checks; a request already authorized and executing can finish. Do not promise distributed instantaneous cancellation. Local write operations lock the ledger row in shared mode, recheck membership/grant and mutate in the same transaction; membership/grant/owner changes lock that ledger exclusively before checking and changing policy. A database membership-version check is an acceptable alternative only if it proves equivalent serialization. Read authorization and data selection use one consistent SQL statement/snapshot.
+Remote validation and local permissions are checked for each request. Policy changes affect evaluations started after confirmation. A request already authorized and executing can finish. Local writes lock the ledger row in shared mode and recheck local invariants and, for users, membership in the same transaction. Membership and owner changes lock that ledger exclusively. A database membership-version check is an acceptable alternative only if it proves equivalent serialization. Local read authorization and data selection use one consistent SQL statement or snapshot.
 
 ## 9. Initial ledger API contract
 
@@ -273,7 +273,7 @@ Ledger creation, the verified creator's owner membership, idempotency result and
 }
 ```
 
-`GET /api/v2/ledgers/{ledgerId}` returns 200 with that caller's ledger representation and role plus a strong ETag derived from the ledger version (for example `"ledger-v1"`); unrelated/missing ledgers return the same generic 404. `GET /api/v2/ledgers?limit=50&offset=0` returns `ledgers`, `limit`, `offset`, `hasMore`, filtered by active membership/grant. Bounds: limit 1–100, offset 0–100000. Use deterministic created-time/ID order and document that offset pagination is not a concurrent snapshot. User lists include current roles; application lists contain only granted books and never fabricate a user role.
+`GET /api/v2/ledgers/{ledgerId}` returns 200 with that caller's ledger representation and role plus a strong ETag derived from the ledger version (for example `"ledger-v1"`); unrelated/missing ledgers return the same generic 404. `GET /api/v2/ledgers?limit=50&offset=0` returns `ledgers`, `limit`, `offset`, `hasMore`, filtered by active user membership. Bounds: limit 1–100, offset 0–100000. Use deterministic created-time/ID order and document that offset pagination is not a concurrent snapshot. User lists include current roles. Application listing is deferred.
 
 An owner's `PATCH /api/v2/ledgers/{ledgerId}` can update only `name`. Require an ETag/If-Match version, reject currency/owner/membership fields, return 412 for a stale version and 428 when the precondition is absent. No ledger hard-delete endpoint ships in this slice.
 
@@ -281,7 +281,7 @@ An owner's `PATCH /api/v2/ledgers/{ledgerId}` can update only `name`. Require an
 
 Membership collaboration is a later slice with the same identity keys. First private-book creation does not require an invitation system. Proposed owner routes are `GET /ledgers/{id}/memberships`, `POST /ledgers/{id}/invitations` and `PATCH/DELETE /ledgers/{id}/memberships/{membershipId}`. Accepting an invitation requires an authenticated user matching the intended recipient. An email supplied by the owner alone is not evidence that an arbitrary subject owns that email. Exact recipient-verification and invitation APIs must be specified before collaboration ships.
 
-Application grants use owner-only `GET/POST /ledgers/{id}/application-grants` and `PATCH/DELETE .../{grantId}`. Grant lookup uses the verified application subject returned by introspection, with its configured issuer. Validate target application eligibility through a defined authenticated AuthorizationService contract before creating a grant; a client ID string alone is insufficient. No existing app listing endpoint is assumed. Exact eligibility lookup and lifecycle policy are follow-up dependencies, so app-grant APIs are not part of the first private-book delivery.
+The first policy write uses the [ledger gRPC contract](../../accounts-grpc-contract/src/main/proto/finance/accounts/v1/ledger_supplier_access.proto). AccountsService verifies the current owner and forwards the verified actor, application issuer and subject, ledger ID, operation, effect and request ID to [AuthorizationService](https://github.com/MiguelChan/AuthorizationService/pull/63). AuthorizationService stores and audits the change and validates that the app and operation exist. ALLOW and DENY are independent and DENY takes precedence. The browser-facing listing and management APIs remain a follow-up.
 
 ### 9.3 Idempotency
 
@@ -326,14 +326,13 @@ AccountsService additions:
 | --- | --- |
 | Ledger | UUID; name; immutable currency; status; version; creation/update timestamps. |
 | Membership | UUID; ledger FK; exact issuer + user subject; role; active/version; unique `(ledger, issuer, subject)`. |
-| Application grant | UUID; ledger FK; exact issuer + application subject; allowed actions; active/version; unique live grant per ledger/application. |
 | Creation idempotency | Unique actor/operation/key; validated payload hash; stored response; expiry; ledger reference. |
 | BFF session | High-entropy session handle; encrypted token; expiry; CSRF binding; fixed issuer/client/resource metadata. |
 | Security audit | Actor kind/issuer/subject/client; action; ledger ID when allowed; result; UTC time; request ID. No token material. |
 
-Creation must never leave a ledger without its initial owner. Last-owner protection must work under concurrent removal/demotion requests, not just an in-memory count. All membership/grant writers follow the same serialization rule from section 8. Non-financial audit failure can be monitored separately, but ledger creation/policy mutations require their local audit insert in the same transaction. Never create a remote AuthorizationService account inside a ledger database transaction.
+Creation must never leave a ledger without its initial owner. Last-owner protection must work under concurrent removal/demotion requests, not just an in-memory count. All local membership writers follow the serialization rule from section 8. Ledger creation requires a local audit insert in the same transaction. AuthorizationService commits application policy and its authoritative audit record together. The ledger and policy services each use their own transaction.
 
-No foreign key crosses service databases. Database migrations are additive and explicit; do not run them as an accidental startup side effect. Bound/prune expired pending logins, codes, sessions and idempotency records without deleting live state. Retention for security audit requires a reviewed operational/privacy policy before production.
+Application policy rows live in AuthorizationService and refer to AccountsService's immutable ledger ID. No foreign key crosses service databases. Database migrations are additive and explicit; do not run them as an accidental startup side effect. Bound/prune expired pending logins, codes, sessions and idempotency records without deleting live state. Retention for security audit requires a reviewed operational/privacy policy before production.
 
 ## 12. Security and operational requirements
 
@@ -357,7 +356,7 @@ The required end-to-end path is browser → AuthorizationService login/approval 
 | Token lifecycle | Expiry, revoke, user deactivation, session-security invalidation and credential/config changes stop subsequent authorization checks; wrong recipient cannot introspect. |
 | Two-user isolation | User A creates a book; B cannot read/update it, enumerate it or use nested IDs; anonymous requests fail; owner is assigned from validated subject only. |
 | Role lifecycle | Viewer reads but cannot write; editor cannot manage members; removing/demoting the last owner fails, including concurrent operations. |
-| App grants | Valid service grant without local ledger grant denied; revoked local grant denied; import-submit does not grant import-commit; foreign application and wrong endpoint/method denied. |
+| App grants | Valid service grant without an effective ALLOW denied. An active DENY overrides ALLOW for the same ledger and operation. Import-submit does not grant import-commit. Foreign applications and wrong methods are denied. |
 | Database atomicity | Forced owner/audit insert failure leaves no ledger; concurrent idempotent create yields one ledger/owner/result; changed payload conflicts; rollback is safe to retry. |
 | Outages | Auth timeout/5xx/bad JSON/bad service credentials never permit resource execution; no stale-positive-cache fallback; database failure produces no partial book. |
 | Browser handling | Cookie flags/rotation enforced; token absent from browser storage and callback logs; clean callback redirect; logout clears local state even during revocation outage. |
@@ -375,7 +374,7 @@ Run unit/contract checks, real PostgreSQL integration tests and packaged HTTP te
 | 4. Resource authentication | AccountsService | Normalize typed user/application principals, fixed recipient introspection, 401/503 separation and default-deny v2 chain; no ledger API enabled yet. |
 | 5. BFF login | AccountsService | Complete browser round trip, session/CSRF/logout and real two-service integration. |
 | 6. Private books | AccountsService | Atomic create/owner/idempotency, filtered list/read, versioned owner rename; two-user HTTP/SQL tests pass. |
-| 7. Collaboration | AccountsService plus needed Auth directory contract | Explicit invitation identity verification, role lifecycle/last owner and application eligibility/grants. |
+| 7. Collaboration | AccountsService and AuthorizationService | Explicit invitation identity verification, role lifecycle/last owner and ledger policy through the AuthorizationService catalog and evaluator. |
 
 Dependent PRs target the preceding branch until its squash merge, then rebase and revalidate the child. Each repository has its own stack/worktree. All PRs start as drafts. No branch renaming, cross-repository merge or runtime implementation is authorized merely by this document's publication.
 
@@ -415,7 +414,7 @@ Refresh rotation, OIDC, mobile/public clients, global logout, identity federatio
 - **Share JSESSIONID across services or forward user passwords:** rejected as the proposed integration boundary; it couples stores/credential handling and does not establish a scoped delegated grant.
 - **Introduce JWT validation immediately:** not selected; the current machine flow deliberately uses online revocation. A separate JWT/JWKS/key-rotation design would be needed.
 - **Browser SPA with embedded client secret:** rejected; the first client uses a confidential server-side BFF. Public-client support is deferred.
-- **Store all ledger roles in token scopes:** rejected; membership/grant changes must be reflected by local policy checks without reissuing every token.
+- **Store all ledger roles in token scopes:** rejected; membership and application policy changes must be reflected by online checks without reissuing every token.
 - **Implement all finance features in the first PR:** rejected; identity isolation is independently testable and precedes monetary writes.
 
 ## 19. References

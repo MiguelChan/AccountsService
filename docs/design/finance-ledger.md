@@ -30,7 +30,6 @@ Sources: [controllers](../../accounts-service/src/main/java/com/mgl/accountsserv
 | Transaction | An immutable financial event with effective date, description, source and recorded actor. |
 | Posting | A positive exact amount on the debit or credit side of an account within a transaction. |
 | Import | A staged external submission with validation results and deduplication identifiers. |
-| ApplicationGrant | An application's explicit permissions on one ledger, granted by an authorized owner. |
 
 ```mermaid
 erDiagram
@@ -39,7 +38,6 @@ erDiagram
     LEDGER ||--o{ TRANSACTION : records
     TRANSACTION ||--|{ POSTING : contains
     ACCOUNT ||--o{ POSTING : receives
-    LEDGER ||--o{ APPLICATION_GRANT : permits
     LEDGER ||--o{ IMPORT : receives
     IMPORT o|--o{ TRANSACTION : produces
 ```
@@ -52,7 +50,7 @@ For a 500 MXN food purchase from a bank account, one transaction records a 500 d
 
 Every account, posting, transaction and import belongs to exactly one ledger. All reads and writes check the caller's verified identity and ledger permissions, including referenced account IDs. Authentication alone does not grant ledger access.
 
-An owner administers memberships and application grants; an editor records events; a viewer reads. An application receives only explicit ledger-scoped permissions, such as submit imports. Users and applications are distinct principals; an application's submitted user name never impersonates a user. The token issuer, verification protocol and invitation lifecycle remain open decisions.
+An owner administers memberships and application policy; an editor records events; a viewer reads. AccountsService verifies the owner's authority and AuthorizationService stores and evaluates application policy for the exact ledger and operation. An explicit block takes precedence. See the [identity and access design](ledger-identity-and-access-spec.md#92-membership-and-application-grant-follow-up). An application receives only explicit ledger-scoped permissions, such as submit imports. Users and applications are distinct principals; an application's submitted user name never impersonates a user. The token issuer, verification protocol and invitation lifecycle remain open decisions.
 
 A committed transaction has at least two postings. Total debits equal total credits; all accounts are active and belong to that ledger. Amounts use integer minor units with checked ranges and explicit currency precision, never floating point. Transactions and postings commit atomically in PostgreSQL. Balances derive from committed postings; callers do not edit balances directly.
 
