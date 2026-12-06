@@ -1,0 +1,6 @@
+{
+  "repository": "MiguelChan/AuthorizationService",
+  "revision": "6087c5bc0e11948c483ac0906c0feaf8effe731c",
+  "path": "authorization-grpc-contract/src/main/proto/finance/identity/v1/identity.proto",
+  "sha256": "87ae4d677cb1e62a0ae2352f0086a7a710b6a9b37fb4370cce1ce72b7c98a7a2"
+}
